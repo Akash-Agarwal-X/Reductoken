@@ -8,6 +8,7 @@ import { memoryRouter } from "./routes/memory";
 import { contextRouter } from "./routes/context";
 import { autodbRouter } from "./routes/autodb";
 import { spacesRouter } from "./routes/spaces";
+import { connectorsRouter } from "./routes/connectors";
 import { initRedis } from "./services/cache";
 
 const app = express();
@@ -19,6 +20,7 @@ app.use("/memory", memoryRouter);
 app.use("/context", contextRouter);
 app.use("/autodb", autodbRouter);
 app.use("/spaces", spacesRouter);
+app.use("/connectors", connectorsRouter);
 
 // Health
 app.get("/health", (_, res) => res.json({ status: "ok", service: "reductoken-api", version: "2.0.0" }));

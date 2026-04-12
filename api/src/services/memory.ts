@@ -465,10 +465,12 @@ export async function listVolumes(): Promise<Array<{
   volume_id: string;
   memory_count: number;
   agent_count: number;
+  agents: string[];
   last_activity: string;
 }>> {
   const { rows } = await db.query(
-    `SELECT volume_id, COUNT(*) as memory_count, COUNT(DISTINCT agent) as agent_count, MAX(created_at) as last_activity
+    `SELECT volume_id, COUNT(*) as memory_count, COUNT(DISTINCT agent) as agent_count,
+            array_agg(DISTINCT agent) as agents, MAX(created_at) as last_activity
      FROM rt_memories
      GROUP BY volume_id
      ORDER BY last_activity DESC`
