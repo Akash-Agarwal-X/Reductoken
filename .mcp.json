@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "reductoken": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["mcp-server/index.js"],
+      "env": {
+        "REDUCTOKEN_API_URL": "http://localhost:3001",
+        "REDUCTOKEN_VOLUME": "hackathon-demo"
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rt_postgres
+    restart: unless-stopped
+    ports:
+      - "5434:5432"
+    volumes:
+      - rt_pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: rt_user
+      POSTGRES_PASSWORD: rt_password
+      POSTGRES_DB: reductoken
+
+  embedding:
+    build: ./embedding_service
+    container_name: rt_embedding
+    restart: unless-stopped
+    ports:
+      - "8002:8001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  redis:
+    image: redis:7-alpine
+    container_name: rt_redis
+    restart: unless-stopped
+    ports:
+      - "6380:6379"
+    volumes:
+      - rt_redis_data:/data
+    command: redis-server --appendonly yes
+
+volumes:
+  rt_pgdata:
+  rt_redis_data:
