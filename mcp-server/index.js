@@ -9,10 +9,13 @@ import fetch from "node-fetch";
 
 const API_BASE = process.env.REDUCTOKEN_API_URL || "http://localhost:3001";
 const DEFAULT_VOLUME = process.env.REDUCTOKEN_VOLUME || "default";
+const API_KEY = process.env.REDUCTOKEN_API_KEY || "";
 
 async function apiFetch(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...opts.headers };
+  if (API_KEY) headers["x-api-key"] = API_KEY;
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { "Content-Type": "application/json", ...opts.headers },
+    headers,
     ...opts,
   });
   if (!res.ok) {
@@ -265,6 +268,313 @@ By Category:\n${categoryBreakdown}
 
 Top Entities:\n${entityList}`,
       }],
+    };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 7: dep_impact — Impact analysis before code changes
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "dep_impact",
+  `BEFORE changing any function, class, or API endpoint — check what depends on it across all indexed repos.
+
+Returns:
+- Direct dependents (things that import/call the symbol)
+- Transitive dependents (things that depend on direct dependents)
+- Risk levels (high/medium/low) with explanations
+- Cross-repo impacts
+
+This prevents breaking changes. Use BEFORE modifying any exported symbol.`,
+  {
+    repo: z.string().describe("Repository (owner/repo) containing the symbol."),
+    symbol: z.string().describe("The symbol being changed (function name, class name, etc)."),
+    change_description: z.string().describe("What you plan to change (e.g., 'Remove parameter', 'Change return type')."),
+    max_depth: z.number().optional().describe("How deep to trace dependencies (default: 3)."),
+  },
+  async ({ repo, symbol, change_description, max_depth }) => {
+    const result = await apiFetch("/dependencies/impact", {
+      method: "POST",
+      body: JSON.stringify({ repo, symbol, change_description, max_depth }),
+    });
+
+    if (!result.impacts || result.impacts.length === 0) {
+      return {
+        content: [{ type: "text", text: `No downstream dependencies found for "${symbol}" in ${repo}. Safe to change.` }],
+      };
+    }
+
+    const impactText = result.impacts
+      .map((i, idx) => {
+        const crossRepo = i.node.repo !== repo ? " [CROSS-REPO]" : "";
+        return `${idx + 1}. [${i.risk.toUpperCase()}] ${i.node.repo}/${i.node.file_path}::${i.node.symbol}${crossRepo}\n   ${i.impact_type} (depth ${i.depth}) — ${i.explanation}`;
+      })
+      .join("\n\n");
+
+    return {
+      content: [{
+        type: "text",
+        text: `⚠ IMPACT ANALYSIS: ${result.summary}\n\nAffected symbols:\n\n${impactText}`,
+      }],
+    };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 8: dep_index — Index a repo's dependency graph
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "dep_index",
+  `Index a GitHub repository's code into the cross-repo dependency graph. Run this once per repo to enable impact analysis.
+
+Extracts: functions, classes, imports, API endpoints, cross-file calls.
+Stores as a directed graph with semantic embeddings for each symbol.
+
+Requires a GitHub PAT with 'repo' scope.`,
+  {
+    token: z.string().describe("GitHub Personal Access Token (ghp_... or github_pat_...)."),
+    repo: z.string().describe("Repository to index (owner/repo)."),
+    volume_id: z.string().optional().describe("Volume to associate with (default: auto-generated)."),
+  },
+  async ({ token, repo, volume_id }) => {
+    const result = await apiFetch("/dependencies/index/github", {
+      method: "POST",
+      body: JSON.stringify({
+        token,
+        repo,
+        volume_id: volume_id || `gh-${repo.replace("/", "-")}`,
+      }),
+    });
+
+    return {
+      content: [{
+        type: "text",
+        text: `Indexed ${repo}: ${result.files_indexed} files → ${result.total_nodes} symbols, ${result.total_edges} dependency edges.\nFiles: ${result.files?.slice(0, 10).join(", ")}${result.files?.length > 10 ? ` (+${result.files.length - 10} more)` : ""}`,
+      }],
+    };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 9: dep_search — Search the dependency graph
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "dep_search",
+  `Search for symbols in the cross-repo dependency graph using semantic search. Find functions, classes, and API endpoints across all indexed repos.`,
+  {
+    query: z.string().describe("What to search for (function name, description, etc)."),
+    limit: z.number().optional().describe("Max results (default: 10)."),
+  },
+  async ({ query, limit }) => {
+    const result = await apiFetch(`/dependencies/search?q=${encodeURIComponent(query)}&limit=${limit || 10}`);
+
+    if (!result.results || result.results.length === 0) {
+      return { content: [{ type: "text", text: "No matching symbols found in the dependency graph." }] };
+    }
+
+    const text = result.results
+      .map((r, i) => `${i + 1}. ${r.repo}/${r.file_path}::${r.symbol} (${r.symbol_type}) — score: ${r.score.toFixed(3)}${r.signature ? `\n   ${r.signature}` : ""}`)
+      .join("\n");
+
+    return {
+      content: [{ type: "text", text: `Found ${result.results.length} symbols:\n\n${text}` }],
+    };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 10: migrate_analyze — Analyze a SQL migration
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "migrate_analyze",
+  `Analyze a SQL migration BEFORE executing it. Returns risk score, blast radius (FK cascades), sandbox test result, and a rollback plan.
+
+Use this whenever you or another agent proposes:
+- ALTER TABLE (add/drop/modify columns)
+- CREATE/DROP INDEX
+- Any DDL changes
+
+The analysis runs in a sandboxed Postgres clone — zero risk to production. Results are automatically saved to shared memory for all agents.`,
+  {
+    sql: z.string().describe("The SQL migration to analyze (DDL statements)."),
+    volume_id: z.string().optional().describe("Volume to save analysis results to."),
+    connection_id: z.string().optional().describe("AutoDB connection ID (uses default if not set)."),
+  },
+  async ({ sql, volume_id, connection_id }) => {
+    const result = await apiFetch("/autodb/migration/analyze", {
+      method: "POST",
+      body: JSON.stringify({ sql, volume_id: volume_id || DEFAULT_VOLUME, connection_id }),
+    });
+
+    const riskEmoji = result.riskCategory === "critical" ? "🔴" : result.riskCategory === "high" ? "🟠" : result.riskCategory === "medium" ? "🟡" : "🟢";
+    const tables = (result.affectedTables || []).map(t => `${t.table} (${t.impact}${t.cascadePath ? ` via ${t.cascadePath.join("→")}` : ""})`).join(", ");
+    const warnings = (result.warnings || []).length > 0 ? `\nWarnings: ${result.warnings.join("; ")}` : "";
+
+    return {
+      content: [{
+        type: "text",
+        text: `${riskEmoji} MIGRATION ANALYSIS — Risk: ${result.riskScore}/100 (${result.riskCategory})
+
+Statements: ${result.totalStatements}
+Affected tables: ${tables}
+Sandbox: ${result.sandboxResult?.passed ? "✅ PASSED" : "❌ FAILED"}${result.sandboxResult?.migrationError ? ` — ${result.sandboxResult.migrationError}` : ""} (${result.sandboxResult?.durationMs}ms)
+Rollback: ${result.rollbackPlan?.hasIrreversible ? "⚠️ HAS IRREVERSIBLE CHANGES" : "✅ Fully reversible"}
+${result.rollbackPlan?.combinedScript ? `Rollback SQL: ${result.rollbackPlan.combinedScript}` : ""}${warnings}
+
+${result.businessNarrative?.summary || ""}
+
+${result.approvalToken ? `Approval token available — use migrate_execute to apply.` : ""}`,
+      }],
+    };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 11: migrate_execute — Execute an approved migration
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "migrate_execute",
+  `Execute a migration that was previously analyzed with migrate_analyze. Requires the approval token from the analysis response.
+
+Only use this after reviewing the migration analysis results. The approval token ensures only analyzed migrations can be executed.`,
+  {
+    sql: z.string().describe("The exact SQL that was analyzed."),
+    approval_token: z.string().describe("The approval token from migrate_analyze."),
+    connection_id: z.string().optional().describe("AutoDB connection ID."),
+  },
+  async ({ sql, approval_token, connection_id }) => {
+    const result = await apiFetch("/autodb/migration/execute", {
+      method: "POST",
+      body: JSON.stringify({ sql, approval_token, connection_id }),
+    });
+
+    return {
+      content: [{
+        type: "text",
+        text: `Migration submitted. Request ID: ${result.requestId}, Status: ${result.status}`,
+      }],
+    };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 12: query_optimize — Optimize a SQL query
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "query_optimize",
+  `Submit a slow SQL query to get optimization suggestions: execution plan analysis, rewrite alternatives, and index recommendations.
+
+Use this when queries are slow or before deploying new queries to production.`,
+  {
+    sql: z.string().describe("The SQL query to optimize."),
+    analyze: z.boolean().optional().describe("Run EXPLAIN ANALYZE for actual timing (default: false). Caution: executes the query."),
+    connection_id: z.string().optional().describe("AutoDB connection ID."),
+  },
+  async ({ sql, analyze, connection_id }) => {
+    const result = await apiFetch("/autodb/optimize", {
+      method: "POST",
+      body: JSON.stringify({ sql, analyze, connection_id }),
+    });
+
+    let text = `QUERY OPTIMIZATION\n\nOriginal: ${result.originalSql}\n`;
+
+    if (result.executionPlan?.root) {
+      text += `\nExecution Plan: ${result.executionPlan.root.node_type || "unknown"} (cost: ${result.executionPlan.totalCost})`;
+    }
+
+    if (result.alternatives?.length > 0) {
+      text += `\n\nRewrite Alternatives:`;
+      for (const alt of result.alternatives) {
+        text += `\n${alt.rank}. ${alt.explanation}\n   ${alt.rewrittenSql}\n   Improvement: ${alt.estimatedImprovement}`;
+      }
+    }
+
+    if (result.indexRecommendations?.length > 0) {
+      text += `\n\nIndex Recommendations:`;
+      for (const idx of result.indexRecommendations) {
+        text += `\n- ${idx.createSql}\n  Reason: ${idx.reason} | Storage: ${idx.estimatedStorageImpact} | Write overhead: ${idx.writeOverheadWarning}`;
+      }
+    }
+
+    return { content: [{ type: "text", text }] };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 13: memory_decay — Decay & drift stats
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "memory_decay",
+  `Get memory decay and drift correction stats for a volume. Shows:
+- How many memories are active vs superseded vs decayed
+- Average decay score (freshness)
+- Most reinforced memories (frequently used → protected)
+- Most decayed memories (stale → fading)
+- Drift events (old facts replaced by newer ones)
+
+Use this to understand memory health and whether context drift has occurred.`,
+  {
+    volume: z.string().optional().describe("Volume ID. Defaults to current project volume."),
+  },
+  async ({ volume }) => {
+    const v = volume || DEFAULT_VOLUME;
+    const stats = await apiFetch(`/memory/decay/${encodeURIComponent(v)}`);
+
+    let text = `MEMORY DECAY — ${v}\n`;
+    text += `Total: ${stats.total_memories} | Active: ${stats.active} | Superseded: ${stats.superseded} | Decayed: ${stats.decayed}\n`;
+    text += `Avg decay score: ${(stats.avg_decay_score || 0).toFixed(3)} | Avg access: ${(stats.avg_access_count || 0).toFixed(1)} | Avg age: ${(stats.avg_age_days || 0).toFixed(1)} days\n`;
+
+    if (stats.drift_events?.length > 0) {
+      text += `\nDRIFT CORRECTIONS (old → new):`;
+      for (const d of stats.drift_events) {
+        text += `\n  "${d.old_preview}" → "${d.new_preview}"`;
+      }
+    }
+
+    if (stats.most_reinforced?.length > 0) {
+      text += `\n\nMOST REINFORCED (protected from decay):`;
+      for (const m of stats.most_reinforced) {
+        text += `\n  [${m.access_count}x, score=${m.decay_score.toFixed(3)}] ${m.content_preview}`;
+      }
+    }
+
+    if (stats.most_decayed?.length > 0) {
+      text += `\n\nMOST DECAYED (fading out):`;
+      for (const m of stats.most_decayed) {
+        text += `\n  [${m.age_days.toFixed(0)}d, score=${m.decay_score.toFixed(3)}, ${m.drift_status}] ${m.content_preview}`;
+      }
+    }
+
+    return { content: [{ type: "text", text }] };
+  }
+);
+
+// ════════════════════════════════════════════════════════
+// TOOL 14: memory_reinforce — Pin important memory
+// ════════════════════════════════════════════════════════
+
+server.tool(
+  "memory_reinforce",
+  `Reinforce a specific memory to protect it from decay. Use this when a memory contains critical information that should persist long-term (e.g. architecture decisions, credentials, key APIs).
+
+Each reinforcement boosts the memory's decay resistance with diminishing returns.`,
+  {
+    memory_id: z.string().describe("UUID of the memory to reinforce."),
+  },
+  async ({ memory_id }) => {
+    const result = await apiFetch("/memory/decay/reinforce", {
+      method: "POST",
+      body: JSON.stringify({ memory_id }),
+    });
+    return {
+      content: [{ type: "text", text: `Memory ${result.memory_id} reinforced — it will resist decay longer.` }],
     };
   }
 );

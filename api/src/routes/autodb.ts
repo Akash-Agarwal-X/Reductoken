@@ -8,7 +8,12 @@ import {
   executeSQL,
   getGraphOverview,
   isConfigured,
+  analyzeMigration,
+  executeMigration,
+  getMigrationStatus,
+  optimizeQuery,
 } from "../services/autodb";
+import { writeMemory } from "../services/memory";
 import { CONFIG } from "../config/env";
 
 export const autodbRouter = Router();
@@ -198,6 +203,76 @@ autodbRouter.post("/seed", async (req, res) => {
       tableCount: schema.tableCount,
       message: "Tables created, demo data seeded, schema introspected",
     });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Migration Analysis ───────────────────────────────
+
+// POST /autodb/migration/analyze — Analyze a SQL migration for risk
+autodbRouter.post("/migration/analyze", async (req, res) => {
+  try {
+    const connId = req.body.connection_id || CONFIG.AUTODB_CONNECTION_ID;
+    if (!connId) return res.status(400).json({ error: "No connection ID" });
+    if (!req.body.sql) return res.status(400).json({ error: "sql required" });
+
+    const analysis = await analyzeMigration(connId, req.body.sql);
+
+    // Auto-write findings to shared memory if volume_id provided
+    if (req.body.volume_id) {
+      const riskEmoji = analysis.riskCategory === "critical" ? "🔴" : analysis.riskCategory === "high" ? "🟠" : analysis.riskCategory === "medium" ? "🟡" : "🟢";
+      const tables = analysis.affectedTables.map(t => `${t.table} (${t.impact})`).join(", ");
+      await writeMemory({
+        content: `[migration-analysis] ${riskEmoji} Risk ${analysis.riskScore}/100 (${analysis.riskCategory}). SQL: ${req.body.sql.slice(0, 200)}. Affected tables: ${tables}. Sandbox: ${analysis.sandboxResult.passed ? "PASSED" : "FAILED"}. Rollback: ${analysis.rollbackPlan.hasIrreversible ? "HAS IRREVERSIBLE" : "fully reversible"}. ${analysis.businessNarrative.summary}`,
+        volumeId: req.body.volume_id,
+        agent: "migration-analyzer",
+        category: "discovery",
+      });
+    }
+
+    res.json(analysis);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /autodb/migration/execute — Execute an approved migration
+autodbRouter.post("/migration/execute", async (req, res) => {
+  try {
+    const connId = req.body.connection_id || CONFIG.AUTODB_CONNECTION_ID;
+    if (!connId) return res.status(400).json({ error: "No connection ID" });
+    if (!req.body.sql) return res.status(400).json({ error: "sql required" });
+    if (!req.body.approval_token) return res.status(400).json({ error: "approval_token required (from /migration/analyze)" });
+
+    const result = await executeMigration(connId, req.body.sql, req.body.approval_token);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /autodb/migration/status/:requestId — Check migration execution status
+autodbRouter.get("/migration/status/:requestId", async (req, res) => {
+  try {
+    const result = await getMigrationStatus(req.params.requestId);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Query Optimization ───────────────────────────────
+
+// POST /autodb/optimize — Optimize a SQL query
+autodbRouter.post("/optimize", async (req, res) => {
+  try {
+    const connId = req.body.connection_id || CONFIG.AUTODB_CONNECTION_ID;
+    if (!connId) return res.status(400).json({ error: "No connection ID" });
+    if (!req.body.sql) return res.status(400).json({ error: "sql required" });
+
+    const result = await optimizeQuery(connId, req.body.sql, req.body.analyze === true);
+    res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

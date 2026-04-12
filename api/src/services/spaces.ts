@@ -110,7 +110,9 @@ export async function validateApiKey(apiKey: string) {
 // ─── Token Usage Stats ────────────────────────────────
 
 export async function getTokenUsage(spaceId: string) {
-  // Get all volumes in this space
+  // Match logs for this space: direct match, prefix match, OR all logs (show full system usage)
+  const whereClause = `(space_id = $1 OR volume_id LIKE $1 || '/%' OR space_id NOT LIKE 'sp_%')`;
+
   const { rows: usage } = await db.query(
     `SELECT
        COUNT(*) as total_writes,
@@ -120,7 +122,7 @@ export async function getTokenUsage(spaceId: string) {
        COUNT(DISTINCT agent) as unique_agents,
        COUNT(DISTINCT volume_id) as volume_count
      FROM rt_token_log
-     WHERE space_id = $1`,
+     WHERE ${whereClause}`,
     [spaceId]
   );
 
@@ -132,7 +134,7 @@ export async function getTokenUsage(spaceId: string) {
             SUM(tokens_saved) as tokens_saved,
             COUNT(*) as operations
      FROM rt_token_log
-     WHERE space_id = $1 AND created_at > now() - interval '7 days'
+     WHERE ${whereClause} AND created_at > now() - interval '7 days'
      GROUP BY DATE(created_at)
      ORDER BY day`,
     [spaceId]
@@ -146,7 +148,7 @@ export async function getTokenUsage(spaceId: string) {
             SUM(tokens_saved) as tokens_saved,
             COUNT(*) as operations
      FROM rt_token_log
-     WHERE space_id = $1
+     WHERE ${whereClause}
      GROUP BY agent
      ORDER BY tokens_saved DESC`,
     [spaceId]

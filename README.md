@@ -13,6 +13,7 @@ Reductoken gives AI agents a **shared memory** so they stop repeating themselves
 - **Volumes** — isolated memory namespaces per project
 - **Spaces** — team workspaces with member roles and token usage tracking
 - **GitHub Connector** — sync README, issues, and PRs into memory via PAT
+- **Cross-Repo Dependency RAG** — index code across repos, build a dependency graph, and run impact analysis ("changing X in Repo A will break Y in Repo B")
 - **MCP Server** — 6 tools for agent integration (context, write, recall, decide, list, search)
 - **Real-time** — WebSocket updates when new memories are written
 
@@ -130,6 +131,16 @@ npm run dev       # runs on :5174
 | Method | Endpoint              | Description                              |
 |--------|-----------------------|------------------------------------------|
 | POST   | `/connectors/github`  | Sync GitHub repo (README, issues, PRs)   |
+
+### Dependencies (Cross-Repo RAG)
+| Method | Endpoint                      | Description                                          |
+|--------|-------------------------------|------------------------------------------------------|
+| POST   | `/dependencies/index/github`  | Index a GitHub repo's dependency graph               |
+| POST   | `/dependencies/index/file`    | Index a single file manually                         |
+| POST   | `/dependencies/impact`        | Run impact analysis on a symbol change               |
+| GET    | `/dependencies/graph`         | Get the full dependency graph                        |
+| GET    | `/dependencies/search?q=`     | Semantic search for symbols                          |
+| GET    | `/dependencies/repos`         | List all indexed repos                               |
 
 ### MCP Tools
 `context_retrieve`, `memory_write`, `memory_recall`, `memory_decide`, `memory_list`, `memory_search`

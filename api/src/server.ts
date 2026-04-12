@@ -9,21 +9,35 @@ import { contextRouter } from "./routes/context";
 import { autodbRouter } from "./routes/autodb";
 import { spacesRouter } from "./routes/spaces";
 import { connectorsRouter } from "./routes/connectors";
+import { dependenciesRouter } from "./routes/dependencies";
+import { webhooksRouter } from "./routes/webhooks";
+import { taskRouter } from "./routes/task";
+import { demoRouter } from "./routes/demo";
 import { initRedis } from "./services/cache";
+import { initDependencyTables } from "./services/dependencies";
+import { startDecaySweep } from "./services/decay";
+import { requireKey } from "./middleware/requireKey";
 
 const app = express();
-app.use(cors({ origin: CONFIG.CLIENT_ORIGIN, credentials: true }));
+// In production behind nginx reverse proxy, allow any origin (nginx handles routing).
+// In dev, restrict to the configured client origin.
+const corsOrigin = CONFIG.CLIENT_ORIGIN === "*" ? true : CONFIG.CLIENT_ORIGIN;
+app.use(cors({ origin: corsOrigin, credentials: true }));
 app.use(express.json({ limit: "5mb" }));
 
-// Routes
-app.use("/memory", memoryRouter);
-app.use("/context", contextRouter);
-app.use("/autodb", autodbRouter);
-app.use("/spaces", spacesRouter);
-app.use("/connectors", connectorsRouter);
-
-// Health
+// ── Public routes (no API key required) ──
 app.get("/health", (_, res) => res.json({ status: "ok", service: "reductoken-api", version: "2.0.0" }));
+app.use("/demo", demoRouter);
+app.use("/spaces", spacesRouter);       // space creation is public; member ops protected inside
+
+// ── Protected routes (require valid API key) ──
+app.use("/memory", requireKey, memoryRouter);
+app.use("/context", requireKey, contextRouter);
+app.use("/autodb", requireKey, autodbRouter);
+app.use("/connectors", requireKey, connectorsRouter);
+app.use("/dependencies", requireKey, dependenciesRouter);
+app.use("/webhooks", requireKey, webhooksRouter);
+app.use("/task", requireKey, taskRouter);
 
 // Create HTTP server + WebSocket
 const server = http.createServer(app);
@@ -39,6 +53,13 @@ async function initDB() {
     await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS summary TEXT;`);
     await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS category TEXT;`);
     await db.query(`ALTER TABLE rt_tasks ADD COLUMN IF NOT EXISTS prompt_embedding vector(384);`);
+    // Memory decay + drift correction columns
+    await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS access_count INTEGER DEFAULT 0;`);
+    await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS last_accessed TIMESTAMPTZ;`);
+    await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS decay_rate REAL DEFAULT 0.02;`);
+    await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS reinforcement REAL DEFAULT 0.0;`);
+    await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS drift_status TEXT DEFAULT 'active';`);
+    await db.query(`ALTER TABLE rt_memories ADD COLUMN IF NOT EXISTS superseded_by UUID;`);
   } catch {
     // Columns may already exist
   }
@@ -65,12 +86,19 @@ async function initDB() {
       relationships JSONB,
       embedding vector(384),
       search_vector tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+      access_count INTEGER DEFAULT 0,
+      last_accessed TIMESTAMPTZ,
+      decay_rate REAL DEFAULT 0.02,
+      reinforcement REAL DEFAULT 0.0,
+      drift_status TEXT DEFAULT 'active',
+      superseded_by UUID,
       created_at TIMESTAMPTZ DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS idx_rt_memories_volume ON rt_memories(volume_id);
     CREATE INDEX IF NOT EXISTS idx_rt_memories_agent ON rt_memories(agent);
     CREATE INDEX IF NOT EXISTS idx_rt_memories_status ON rt_memories(status);
     CREATE INDEX IF NOT EXISTS idx_rt_memories_created ON rt_memories(created_at);
+    CREATE INDEX IF NOT EXISTS idx_rt_memories_drift ON rt_memories(drift_status);
 
     CREATE TABLE IF NOT EXISTS rt_summaries (
       summary_id UUID PRIMARY KEY,
@@ -172,6 +200,10 @@ async function initDB() {
   }
 
   console.log("[DB] Tables initialized (pgvector + tsvector + summaries + decisions)");
+  await initDependencyTables();
+  console.log("[DB] Dependency graph tables initialized");
+  startDecaySweep();
+  console.log("[DB] Memory decay sweep started");
 }
 
 // Start

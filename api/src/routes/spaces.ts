@@ -7,6 +7,8 @@ import {
   removeMember,
   getTokenUsage,
 } from "../services/spaces";
+import { requireKey, requireRole } from "../middleware/requireKey";
+import { invalidateKeyCache } from "../middleware/requireKey";
 
 export const spacesRouter = Router();
 
@@ -43,13 +45,13 @@ spacesRouter.get("/:spaceId", async (req, res) => {
   }
 });
 
-// Add member
-spacesRouter.post("/:spaceId/members", async (req, res) => {
+// Add member (requires auth — admin or member role)
+spacesRouter.post("/:spaceId/members", requireRole("admin", "member"), async (req, res) => {
   const { name, role } = req.body;
   if (!name) return res.status(400).json({ error: "name required" });
   try {
     const member = await addMember({
-      spaceId: req.params.spaceId,
+      spaceId: req.params.spaceId as string,
       name,
       role: role || "member",
     });
@@ -59,20 +61,20 @@ spacesRouter.post("/:spaceId/members", async (req, res) => {
   }
 });
 
-// Remove member
-spacesRouter.delete("/:spaceId/members/:memberId", async (req, res) => {
+// Remove member (admin only)
+spacesRouter.delete("/:spaceId/members/:memberId", requireRole("admin"), async (req, res) => {
   try {
-    const result = await removeMember(req.params.spaceId, parseInt(req.params.memberId));
+    const result = await removeMember(req.params.spaceId as string, parseInt(req.params.memberId as string));
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Token usage for a space
-spacesRouter.get("/:spaceId/usage", async (req, res) => {
+// Token usage for a space (requires auth)
+spacesRouter.get("/:spaceId/usage", requireKey, async (req, res) => {
   try {
-    const usage = await getTokenUsage(req.params.spaceId);
+    const usage = await getTokenUsage(req.params.spaceId as string);
     res.json(usage);
   } catch (err: any) {
     res.status(500).json({ error: err.message });

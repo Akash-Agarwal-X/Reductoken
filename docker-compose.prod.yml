@@ -1,0 +1,99 @@
+services:
+  # ── Infrastructure ─────────────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: rt_postgres
+    restart: always
+    volumes:
+      - rt_pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: ${PG_USER:-rt_user}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-rt_password}
+      POSTGRES_DB: ${PG_DATABASE:-reductoken}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-rt_user} -d ${PG_DATABASE:-reductoken}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rt_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: rt_redis
+    restart: always
+    volumes:
+      - rt_redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rt_net
+
+  # ── Embedding Service (Python) ─────────────
+  embedding:
+    build: ./embedding_service
+    container_name: rt_embedding
+    restart: always
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+    networks:
+      - rt_net
+
+  # ── API (Node/Express) ─────────────────────
+  api:
+    build: ./api
+    container_name: rt_api
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      embedding:
+        condition: service_healthy
+    environment:
+      PORT: 3001
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-rt_user}
+      PG_PASSWORD: ${PG_PASSWORD:-rt_password}
+      PG_DATABASE: ${PG_DATABASE:-reductoken}
+      EMBEDDING_SERVICE: http://embedding:8001
+      REDIS_URL: redis://redis:6379
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-*}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-llama-3.1-8b-instant}
+      AUTODB_API_KEY: ${AUTODB_API_KEY:-}
+      AUTODB_CONNECTION_ID: ${AUTODB_CONNECTION_ID:-}
+      NODE_ENV: production
+    networks:
+      - rt_net
+
+  # ── Frontend (React + Nginx + Reverse Proxy) ──
+  frontend:
+    build: ./frontend
+    container_name: rt_frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    networks:
+      - rt_net
+
+volumes:
+  rt_pgdata:
+  rt_redis_data:
+
+networks:
+  rt_net:
+    driver: bridge

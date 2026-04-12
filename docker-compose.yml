@@ -41,11 +41,11 @@ services:
     ports:
       - "8002:8001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
-      interval: 30s
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 15s
       timeout: 10s
-      retries: 5
-      start_period: 60s
+      retries: 10
+      start_period: 90s
 
   # ── API (Node/Express) ─────────────────────
   api:
@@ -74,6 +74,14 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-llama-3.1-8b-instant}
+      AUTODB_API_KEY: ${AUTODB_API_KEY:-}
+      AUTODB_CONNECTION_ID: ${AUTODB_CONNECTION_ID:-}
+    develop:
+      watch:
+        - action: rebuild
+          path: ./api/src
+        - action: rebuild
+          path: ./api/package.json
 
   # ── Frontend (React + Nginx) ───────────────
   frontend:
@@ -84,6 +92,14 @@ services:
       - "5173:80"
     depends_on:
       - api
+    develop:
+      watch:
+        - action: rebuild
+          path: ./frontend/src
+        - action: rebuild
+          path: ./frontend/package.json
+        - action: rebuild
+          path: ./frontend/index.html
 
 volumes:
   rt_pgdata:

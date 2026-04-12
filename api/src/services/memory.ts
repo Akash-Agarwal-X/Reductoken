@@ -9,6 +9,11 @@ import {
   setCachedRecall,
   invalidateVolume,
 } from "./cache";
+import {
+  decayScoreSQL,
+  reinforceMemories,
+  markSuperseded,
+} from "./decay";
 
 const embedClient = axios.create({ timeout: 30000 });
 
@@ -71,29 +76,36 @@ async function hybridSearch(
   content: string;
   vectorScore: number;
   bm25Score: number;
+  decayScore: number;
   agent: string;
   created_at: string;
   entities: any;
 }>> {
-  // Run vector search and BM25 in parallel
+  const dsSQL = decayScoreSQL();
+
+  // Run vector search and BM25 in parallel (exclude fully decayed)
   const [vectorResults, bm25Results] = await Promise.all([
-    // Vector search (semantic)
+    // Vector search (semantic) with inline decay
     db.query(
       `SELECT memory_id, content, agent, created_at, entities,
-              1 - (embedding <=> $1::vector) AS score
+              1 - (embedding <=> $1::vector) AS score,
+              (${dsSQL}) AS decay_score
        FROM rt_memories
        WHERE volume_id = $2 AND embedding IS NOT NULL
+         AND COALESCE(drift_status, 'active') != 'decayed'
        ORDER BY embedding <=> $1::vector
        LIMIT $3`,
       [vectorToSql(vector), volumeId, limit]
     ),
-    // BM25 search (keyword)
+    // BM25 search (keyword) with inline decay
     db.query(
       `SELECT memory_id, content, agent, created_at, entities,
-              ts_rank_cd(search_vector, plainto_tsquery('english', $1)) AS score
+              ts_rank_cd(search_vector, plainto_tsquery('english', $1)) AS score,
+              (${dsSQL}) AS decay_score
        FROM rt_memories
        WHERE volume_id = $2 
          AND search_vector @@ plainto_tsquery('english', $1)
+         AND COALESCE(drift_status, 'active') != 'decayed'
        ORDER BY score DESC
        LIMIT $3`,
       [query, volumeId, limit]
@@ -106,6 +118,7 @@ async function hybridSearch(
     content: string;
     vectorScore: number;
     bm25Score: number;
+    decayScore: number;
     agent: string;
     created_at: string;
     entities: any;
@@ -117,6 +130,7 @@ async function hybridSearch(
       content: row.content,
       vectorScore: parseFloat(row.score),
       bm25Score: 0,
+      decayScore: parseFloat(row.decay_score),
       agent: row.agent,
       created_at: row.created_at,
       entities: row.entities,
@@ -133,6 +147,7 @@ async function hybridSearch(
         content: row.content,
         vectorScore: 0,
         bm25Score: parseFloat(row.score),
+        decayScore: parseFloat(row.decay_score),
         agent: row.agent,
         created_at: row.created_at,
         entities: row.entities,
@@ -140,7 +155,7 @@ async function hybridSearch(
     }
   }
 
-  // Reciprocal Rank Fusion (RRF) scoring
+  // Reciprocal Rank Fusion (RRF) × Decay
   const results = Array.from(seen.values());
   
   // Sort vector results by score to get ranks
@@ -159,7 +174,13 @@ async function hybridSearch(
     }
   });
 
-  // Sort by RRF score
+  // Multiply RRF by decay score — fresh/used memories rank higher
+  for (const r of results) {
+    const rrf = rrfScores.get(r.memoryId) || 0;
+    rrfScores.set(r.memoryId, rrf * r.decayScore);
+  }
+
+  // Sort by decay-adjusted RRF score
   results.sort((a, b) => (rrfScores.get(b.memoryId) || 0) - (rrfScores.get(a.memoryId) || 0));
 
   return results.slice(0, limit);
@@ -331,6 +352,13 @@ export async function writeMemory(opts: {
     ]
   );
 
+  // 5b. Drift correction — if this memory overlaps with an existing one
+  //     on the same topic (0.65–0.95), the old one is superseded.
+  //     Its decay rate doubles so it fades while the new fact rises.
+  if (topScore >= 0.65 && topScore <= 0.95 && similarRows[0]) {
+    markSuperseded(similarRows[0].memory_id, memoryId, volumeId).catch(() => {});
+  }
+
   // 6. Invalidate cache for this volume
   await invalidateVolume(volumeId);
 
@@ -386,31 +414,37 @@ export async function recallMemory(opts: {
     return { memories: [], tokens_used: 0, source: "hybrid" };
   }
 
-  // Rerank for precision
+  // Rerank for precision, then apply decay adjustment
   let results;
   if (reranked && candidates.length > 3) {
     const ranked = await rerank(query, candidates);
+    // Build a decay-score lookup from candidates
+    const decayMap = new Map(candidates.map(c => [c.memoryId, c.decayScore]));
     results = ranked
       .filter(r => r.rerankScore > -5) // cross-encoders can go negative
-      .slice(0, limit)
       .map(r => ({
         memoryId: r.memoryId,
         content: r.content,
-        score: r.rerankScore,
+        score: r.rerankScore * (decayMap.get(r.memoryId) || 1.0), // decay-adjusted
         agent: r.agent,
         entities: r.entities,
-      }));
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
   } else {
     results = candidates.slice(0, limit).map(c => ({
       memoryId: c.memoryId,
       content: c.content,
-      score: c.vectorScore,
+      score: c.vectorScore * c.decayScore,
       agent: c.agent,
       entities: c.entities,
     }));
   }
 
   const response = { memories: results, tokens_used: 0, source: "hybrid+rerank" };
+
+  // Reinforce recalled memories (they're still useful → resist decay)
+  reinforceMemories(results.map(r => r.memoryId)).catch(() => {});
 
   // Cache the result
   await setCachedRecall(volumeId, query, response);
