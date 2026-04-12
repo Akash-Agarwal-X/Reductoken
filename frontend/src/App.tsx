@@ -88,7 +88,7 @@ function UsageStat({ label, value, color, tone }: { label: string; value: number
 }
 function StatusDot() {
   const [ok, setOk] = useState(false);
-  useEffect(() => { fetch("http://localhost:3001/health").then(r => { if (r.ok) setOk(true) }).catch(() => {}) }, []);
+  useEffect(() => { apiFetch("/health").then(() => setOk(true)).catch(() => {}) }, []);
   return <div className={`flex items-center gap-1.5 text-[11px] font-medium ${ok ? "text-[var(--text-2)]" : "text-[var(--red)]"}`}><span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-[var(--green)]" : "bg-[var(--red)]"}`} />{ok ? "Connected" : "Offline"}</div>;
 }
 
@@ -372,6 +372,17 @@ function OverviewPage({ onNav }: { onNav: (p: Page) => void }) {
 /* ═══════════════════════════════════════════════════════
    VOLUMES
    ═══════════════════════════════════════════════════════ */
+function VolumeTrashIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M3 6h18" />
+      <path d="M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2" />
+      <path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6" />
+      <path d="M10 11v6M14 11v6" />
+    </svg>
+  );
+}
+
 function VolumesPage() {
   const [volumes, setVolumes] = useState<Volume[]>([]);
   const [spaces, setSpaces] = useState<{space_id: string; name: string}[]>([]);
@@ -434,6 +445,14 @@ function VolumesPage() {
       await reload();
       setAddAgent("");
       setExpanded(null);
+    } catch {}
+  };
+
+  const deleteVolume = async (volumeId: string) => {
+    if (!confirm(`Delete volume "${volumeId}" and all its data? This cannot be undone.`)) return;
+    try {
+      await apiFetch(`/memory/volumes/${volumeId}`, { method: "DELETE" });
+      await reload();
     } catch {}
   };
 
@@ -514,6 +533,15 @@ function VolumesPage() {
                   >
                     + Agent
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteVolume(v.volumeId)}
+                    className="volume-delete-btn"
+                    aria-label={`Delete volume ${v.volumeId}`}
+                    title="Delete volume"
+                  >
+                    <VolumeTrashIcon />
+                  </button>
                 </div>
               </div>
               {expanded === v.volumeId && (
@@ -575,6 +603,7 @@ function SpacesPage() {
   const create = async () => { if (!newName.trim()) return; const d = await apiFetch("/spaces", { method: "POST", body: JSON.stringify({ name: newName, created_by: "admin" }) }); setNewName(""); setShowNew(false); load(); pick(d.spaceId) };
   const addM = async () => { if (!mName.trim() || !sel) return; await apiFetch(`/spaces/${sel.space_id}/members`, { method: "POST", body: JSON.stringify({ name: mName, role: mRole }) }); setMName(""); setShowAdd(false); pick(sel.space_id) };
   const rmM = async (id: number) => { if (!sel) return; await apiFetch(`/spaces/${sel.space_id}/members/${id}`, { method: "DELETE" }); pick(sel.space_id) };
+  const deleteSpace = async (id: string) => { if (!confirm(`Delete this space and all its members? This cannot be undone.`)) return; try { await apiFetch(`/spaces/${id}`, { method: "DELETE" }); setSel(null); setUsage(null); load() } catch {} };
   const cp = (k: string) => { navigator.clipboard.writeText(k); setCopied(k); setTimeout(() => setCopied(null), 2000) };
 
   if (loading) return <Loading />;
@@ -677,6 +706,15 @@ function SpacesPage() {
               </div>
             ) : (
               <div className="space-detail-scroll">
+                <div className="flex items-center justify-between px-[1.15rem] pt-4 pb-1">
+                  <div>
+                    <h2 className="text-[15px] font-bold text-[var(--text)]">{sel.name}</h2>
+                    <p className="mt-0.5 font-mono text-[11px] text-[var(--text-3)]">{sel.space_id}</p>
+                  </div>
+                  <button type="button" onClick={() => deleteSpace(sel.space_id)} className="btn-ghost text-[12px] text-[var(--red)] hover:bg-[var(--red-soft)]">
+                    Delete space
+                  </button>
+                </div>
                 {usage && (
                   <section className="space-usage-block">
                     <div className="space-section-label">Usage</div>
@@ -1799,10 +1837,12 @@ function SetupPage() {
     ["POST", "/memory/recall", "Hybrid search + rerank"],
     ["POST", "/memory/decide", "Log a decision"],
     ["GET", "/memory/volumes", "List volumes"],
+    ["DELETE", "/memory/volumes/:id", "Delete a volume and all its data"],
     ["GET", "/memory/savings", "Token savings analytics"],
     ["GET", "/memory/decay/:volumeId", "Decay & drift stats"],
     ["POST", "/demo/simulate", "Run agent simulation"],
     ["POST", "/connectors/github", "Sync GitHub repo"],
+    ["DELETE", "/spaces/:spaceId", "Delete a space"],
     ["GET", "/health", "Health check (public)"],
   ];
 
@@ -1870,7 +1910,7 @@ function SetupPage() {
           <div className="setup-endpoint-list">
             {endpoints.map(([m, p, d]) => (
               <div key={p} className="setup-endpoint-row">
-                <span className={`setup-method ${m === "POST" ? "setup-method--post" : "setup-method--get"}`}>{m}</span>
+                <span className={`setup-method ${m === "POST" ? "setup-method--post" : m === "DELETE" ? "setup-method--delete" : "setup-method--get"}`}>{m}</span>
                 <span className="setup-path">{p}</span>
                 <span className="setup-endpoint-desc">{d}</span>
               </div>

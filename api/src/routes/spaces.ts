@@ -9,6 +9,7 @@ import {
 } from "../services/spaces";
 import { requireKey, requireRole } from "../middleware/requireKey";
 import { invalidateKeyCache } from "../middleware/requireKey";
+import { db } from "../db/postgres";
 
 export const spacesRouter = Router();
 
@@ -66,6 +67,21 @@ spacesRouter.delete("/:spaceId/members/:memberId", requireRole("admin"), async (
   try {
     const result = await removeMember(req.params.spaceId as string, parseInt(req.params.memberId as string));
     res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete a space and all its members
+spacesRouter.delete("/:spaceId", async (req, res) => {
+  const spaceId = req.params.spaceId as string;
+  try {
+    await db.query(`DELETE FROM rt_space_members WHERE space_id = $1`, [spaceId]);
+    await db.query(`DELETE FROM rt_token_log WHERE space_id = $1`, [spaceId]);
+    const { rowCount } = await db.query(`DELETE FROM rt_spaces WHERE space_id = $1`, [spaceId]);
+    if ((rowCount ?? 0) === 0) return res.status(404).json({ error: "space not found" });
+    invalidateKeyCache();
+    res.json({ deleted: true, spaceId });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

@@ -1,0 +1,13 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: reductoken-ingress
+  namespace: reductoken
+  annotations:
+    kubernetes.io/ingress.global-static-ip-name: "reductoken-ip"
+spec:
+  defaultBackend:
+    service:
+      name: frontend
+      port:
+        number: 80

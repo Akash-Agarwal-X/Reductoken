@@ -92,6 +92,22 @@ memoryRouter.get("/volumes", async (_req, res) => {
   }
 });
 
+// Delete a volume (all its data)
+memoryRouter.delete("/volumes/:volumeId(*)", async (req, res) => {
+  const volumeId = (req.params as any).volumeId || (req.params as any)["volumeId(*)"];
+  if (!volumeId) return res.status(400).json({ error: "volumeId required" });
+  try {
+    await db.query(`DELETE FROM rt_memories WHERE volume_id = $1`, [volumeId]);
+    await db.query(`DELETE FROM rt_decisions WHERE volume_id = $1`, [volumeId]);
+    await db.query(`DELETE FROM rt_tasks WHERE volume_id = $1`, [volumeId]);
+    await db.query(`DELETE FROM rt_token_log WHERE volume_id = $1`, [volumeId]);
+    await db.query(`DELETE FROM rt_summaries WHERE volume_id = $1`, [volumeId]);
+    res.json({ deleted: true, volumeId });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Volume stats
 memoryRouter.get("/stats/:volumeId", async (req, res) => {
   try {

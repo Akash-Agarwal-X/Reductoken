@@ -1042,6 +1042,36 @@ pre,
   color: #fff;
 }
 
+.volume-delete-btn {
+  display: flex;
+  height: 2rem;
+  width: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+.volume-delete-btn:hover {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.volume-delete-btn:active {
+  transform: scale(0.96);
+}
+
+.volume-delete-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface-0), 0 0 0 4px rgba(248, 113, 113, 0.35);
+}
+
 .volume-card-expand {
   display: flex;
   flex-wrap: wrap;
@@ -2260,6 +2290,11 @@ select.input-field {
 .setup-method--get {
   background: var(--blue-soft);
   color: var(--blue);
+}
+
+.setup-method--delete {
+  background: rgba(255, 95, 95, 0.12);
+  color: var(--red);
 }
 
 .setup-path {

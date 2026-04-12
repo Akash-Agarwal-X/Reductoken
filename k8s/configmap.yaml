@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rt-config
+  namespace: reductoken
+data:
+  PG_HOST: "postgres"
+  PG_PORT: "5432"
+  PG_USER: "rt_user"
+  PG_DATABASE: "reductoken"
+  EMBEDDING_SERVICE: "http://embedding:8001"
+  REDIS_URL: "redis://redis:6379"
+  CLIENT_ORIGIN: "*"
+  LLM_MODEL: "llama-3.1-8b-instant"
+  NODE_ENV: "production"
