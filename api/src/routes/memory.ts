@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { writeMemory, recallMemory, getVolumeStats, getAnalytics, listVolumes, storeDecision } from "../services/memory";
+import { logTokenUsage } from "../services/spaces";
+import { estimateTokens } from "../services/toon";
 
 export const memoryRouter = Router();
 
 // Write a memory
 memoryRouter.post("/write", async (req, res) => {
-  const { content, volume_id, agent, category, task_id, step_id } = req.body;
+  const { content, volume_id, agent, category, task_id, step_id, space_id } = req.body;
   if (!content || !volume_id) return res.status(400).json({ error: "content and volume_id required" });
 
   try {
@@ -17,6 +19,17 @@ memoryRouter.post("/write", async (req, res) => {
       taskId: task_id,
       stepId: step_id,
     });
+    // Log token usage
+    const tokensIn = estimateTokens(content);
+    logTokenUsage({
+      spaceId: space_id || volume_id.split("/")[0],
+      volumeId: volume_id,
+      agent: agent || "user",
+      operation: "write",
+      tokensIn,
+      tokensOut: 0,
+      tokensSaved: result.tokens_used > 0 ? tokensIn : 0,
+    }).catch(() => {}); // fire and forget
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -30,6 +43,17 @@ memoryRouter.post("/recall", async (req, res) => {
 
   try {
     const result = await recallMemory({ query, volumeId: volume_id, limit, reranked });
+    // Log recall — tokens saved = full content tokens minus compressed result
+    const totalContent = result.memories.reduce((s: number, m: any) => s + estimateTokens(m.content), 0);
+    logTokenUsage({
+      spaceId: volume_id.split("/")[0],
+      volumeId: volume_id,
+      agent: "system",
+      operation: "recall",
+      tokensIn: estimateTokens(query),
+      tokensOut: totalContent,
+      tokensSaved: 0,
+    }).catch(() => {});
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });

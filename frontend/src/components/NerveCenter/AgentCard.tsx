@@ -26,7 +26,7 @@ const statusConfig: Record<string, { label: string; class: string; dot: string }
   failed: { label: "Failed", class: "text-[var(--red)]", dot: "bg-[var(--red)]" },
 };
 
-export function AgentCard({ step, index }: { step: Step; index: number }) {
+export function AgentCard({ step }: { step: Step }) {
   const agent = agentConfig[step.agent] || agentConfig["facts-agent"];
   const status = statusConfig[step.status];
 

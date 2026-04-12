@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useWebSocket } from "../../hooks/useWebSocket";
 import type { WsMessage } from "../../hooks/useWebSocket";
@@ -261,7 +261,7 @@ export function NerveCenter() {
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: i * 0.1 }}
                 >
-                  <AgentCard step={step} index={i} />
+                  <AgentCard step={step} />
                 </motion.div>
               ))}
             </AnimatePresence>
