@@ -4,6 +4,14 @@
 > A shared memory layer that lets multiple AI agents read, write, and recall context — reducing redundant token usage by up to 77%.
 
 ---
+## Team
+
+| Name |
+|------|
+| [Aditya Kumar](https://www.linkedin.com/in/aditya-kumar15/) |
+| [Akash Agarwal](https://www.linkedin.com/in/akash-agarwal2908/) |
+| [Rushad Wankadia](https://www.linkedin.com/in/rushad-wankadia/) |
+| [Aarti Nemade](https://www.linkedin.com/in/aarti-nemade/) |
 
 ## What It Does
 
